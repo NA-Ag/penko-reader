@@ -1,8 +1,9 @@
+import ReadingNook from '../library/ReadingNook';
+import {todaySeconds} from '../../hooks/useReadingTime';
 import React, { useMemo } from 'react';
 import { BookMeta, LanguageCode, Translation } from '../../types';
 import { fmt } from '../../utils/translations';
 import { loadSessions, summarize } from '../../utils/stats';
-import { PenkoMascot } from '../PenkoMascot';
 import BookCover from '../library/BookCover';
 import { formatLabel, minutesLeft, progressPercent } from '../library/bookVisuals';
 import { ArrowRightIcon, BoltIcon, BookOpenIcon, FlameIcon, PlusIcon, TargetIcon } from '../ui/Icons';
@@ -16,6 +17,7 @@ interface HomeViewProps {
   onSpeedRead: (book: BookMeta) => void;
   onSelectBook: (book: BookMeta) => void;
   onOpenLibrary: () => void;
+  onFinished: () => void;
   onOpenReader: () => void;
   onOpenTraining: () => void;
   onImportClick: () => void;
@@ -27,7 +29,7 @@ const greeting = (t: Translation): string => {
 };
 
 /** Opens on what you're reading, then what you read recently, then your habits. */
-const HomeView: React.FC<HomeViewProps> = ({ t, language, books, statsVersion, onContinue, onSpeedRead, onSelectBook, onOpenLibrary, onOpenReader, onOpenTraining, onImportClick }) => {
+const HomeView: React.FC<HomeViewProps> = ({ t, language, books, statsVersion, onContinue, onSpeedRead, onSelectBook, onOpenLibrary, onFinished, onOpenReader, onOpenTraining, onImportClick }) => {
   const { current, shelf } = useMemo(() => {
     const recent = [...books].sort((a, b) => b.lastRead - a.lastRead);
     // Prefer a book you're partway through over one you just imported (import time also
@@ -41,30 +43,40 @@ const HomeView: React.FC<HomeViewProps> = ({ t, language, books, statsVersion, o
   const currentPct = current ? progressPercent(current) : 0;
   const currentLeft = current ? minutesLeft(current) : null;
   const stats = useMemo(() => summarize(loadSessions()), [statsVersion]);
+  const [showStats,setShowStats]=React.useState(()=>{
+    try {return localStorage.getItem('reader-stats-visible')!=='false';}catch{return true;}
+  });
+  const [goal,setGoal]=React.useState(()=>{
+    try {return Number(localStorage.getItem('penko-daily-goal'))||15;} catch {return 15;}
+  });
+  const seconds=Math.floor(todaySeconds());
+  const finished=books.filter(b=>progressPercent(b)>=100).length;
   const wordsThisWeek = stats.last7.reduce((sum, d) => sum + d.words, 0);
   const today = new Date().toLocaleDateString(language, { weekday: 'long', month: 'long', day: 'numeric' });
 
   return (
-    <div className="flex flex-col gap-10 animate-in fade-in duration-300">
+    <div className="home-room flex flex-col gap-7 animate-in fade-in duration-300">
       {/* Greeting */}
-      <header className="flex items-end justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm text-muted capitalize">{today}</p>
           <h1 className="display text-3xl md:text-4xl mt-1">{greeting(t)}</h1>
         </div>
-        <div className="shrink-0 animate-penko-bob hidden sm:block">
-          <PenkoMascot size={56} pose="idle" />
-        </div>
+      <button className="btn btn-secondary btn-sm" aria-expanded={showStats} onClick={()=>{
+        setShowStats(!showStats);
+        try {localStorage.setItem('reader-stats-visible',String(!showStats));} catch {/* session only */}
+      }}>{t.stats} {showStats?'▴':'▾'}</button>
       </header>
 
       {/* Continue reading, or the first-run welcome */}
       {current ? (
-        <section className="card p-5 sm:p-6 flex flex-col sm:flex-row gap-5 sm:gap-8" aria-label={t.continueReading}>
+        <section className="card hearth current-book flex flex-col sm:flex-row gap-5 sm:gap-8" aria-label={currentPct===100?t.finished:t.continueReading}>
+          <ReadingNook/>
           <button onClick={() => onSelectBook(current)} className="w-28 sm:w-36 shrink-0 self-center sm:self-start transition-transform hover:-translate-y-0.5" aria-label={current.title}>
             <BookCover book={current} size="md" />
           </button>
           <div className="flex-1 min-w-0 flex flex-col">
-            <span className="eyebrow">{t.continueReading}</span>
+            <span className="eyebrow">{currentPct===100?'✓ '+t.finished:currentPct===0?t.unread:t.continueReading}</span>
             <h2 className="display text-2xl md:text-[28px] leading-tight mt-2 line-clamp-2">{current.title}</h2>
             <p className="text-sm text-ink-soft mt-1">{current.author || t.unknownAuthor}</p>
 
@@ -78,28 +90,47 @@ const HomeView: React.FC<HomeViewProps> = ({ t, language, books, statsVersion, o
             </div>
 
             <div className="flex flex-wrap gap-2 mt-auto pt-6">
-              <button onClick={() => onContinue(current)} className="btn btn-primary">
-                <BookOpenIcon size={16} /> {t.continueAction}
+              <button onClick={() => currentPct===100?onImportClick():onContinue(current)} className="btn btn-primary">
+                {currentPct===100?<><PlusIcon size={16}/>{t.importBooks}</>:<><BookOpenIcon size={16} /> {currentPct===0?t.openBook:t.continueAction}</>}
               </button>
-              <button onClick={() => onSpeedRead(current)} className="btn btn-secondary">
-                <BoltIcon size={16} /> {t.speedRead}
+              <button onClick={() => currentPct===100?onOpenLibrary():onSpeedRead(current)} className="btn btn-secondary">
+                {currentPct===100?t.library:<><BoltIcon size={16} /> {t.speedRead}</>}
               </button>
             </div>
           </div>
         </section>
       ) : (
-        <section className="card p-8 sm:p-10 flex flex-col items-center text-center gap-4">
-          <PenkoMascot size={88} pose="talk" />
+        <section className="card hearth welcome-room">
+          <ReadingNook/>
           <div>
-            <h2 className="display text-2xl">{t.emptyLibraryTitle}</h2>
-            <p className="text-sm text-ink-soft mt-2 max-w-md mx-auto leading-relaxed">{t.emptyLibraryDesc}</p>
+            <h2 className="display">{t.emptyLibraryTitle}</h2>
+            <p className="text-ink-soft mt-4 max-w-md leading-relaxed">{t.emptyLibraryDesc}</p>
           </div>
-          <div className="flex flex-wrap justify-center gap-2 mt-2">
+          <div className="flex flex-wrap gap-3 mt-6">
             <button onClick={onImportClick} className="btn btn-primary"><PlusIcon size={16} /> {t.importBooks}</button>
             <button onClick={onOpenReader} className="btn btn-secondary"><BoltIcon size={16} /> {t.trySample}</button>
           </div>
         </section>
       )}
+
+      {showStats && <section className="habit-strip card">
+        <div className="flex items-center gap-4">
+          <div className="goal-ring" style={{background:`conic-gradient(rgb(var(--accent)) ${Math.min(100,seconds/(goal*60)*100)}%,rgb(var(--line)) 0)`}}>
+            <span><BookOpenIcon size={21}/></span>
+          </div>
+          <div><p className="hint">{t.readTime}</p>
+            <strong className="text-xl tabular">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</strong>
+          </div>
+        </div>
+        <label><span className="hint">{t.goal}</span>
+          <select className="input" value={goal} onChange={e=>{
+            setGoal(Number(e.target.value));
+            try {localStorage.setItem('penko-daily-goal',e.target.value);}catch { /* session only */ }
+          }}>{[5,10,15,20,30,45,60,90].map(n=><option key={n} value={n}>{n} {t.minutes}</option>)}</select>
+        </label>
+        <button onClick={onOpenLibrary}><span className="hint">{t.library}</span><strong>{books.length}</strong></button>
+        <button onClick={onFinished}><span className="hint">{t.finished}</span><strong>{finished}</strong></button>
+      </section>}
 
       {/* Recently opened */}
       {shelf.length > 0 && (
@@ -115,10 +146,11 @@ const HomeView: React.FC<HomeViewProps> = ({ t, language, books, statsVersion, o
       )}
 
       {/* Habits and tools */}
-      <section className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+      <section className={showStats?"grid grid-cols-1 lg:grid-cols-5 gap-4":""}>
+        {showStats && <>
         <div className="lg:col-span-3 card p-5 sm:p-6">
           <div className="flex items-center justify-between mb-5">
-            <h2 className="text-base font-semibold text-ink">{t.yourProgress}</h2>
+            <h2 className="text-base font-semibold text-ink">{t.speedStats}</h2>
             <button onClick={onOpenTraining} className="btn btn-ghost btn-sm">{t.viewAll} <ArrowRightIcon size={14} /></button>
           </div>
           <dl className="grid grid-cols-3 gap-4">
@@ -138,7 +170,8 @@ const HomeView: React.FC<HomeViewProps> = ({ t, language, books, statsVersion, o
           <WeekBars days={stats.last7} language={language} />
         </div>
 
-        <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+        </>}
+        <div className={"lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 "+(showStats?"lg:grid-cols-1":"")}>
           <ToolCard icon={<BoltIcon size={20} />} title={t.speedReader} desc={t.speedReaderDesc} onClick={onOpenReader} />
           <ToolCard icon={<TargetIcon size={20} />} title={t.speedTraining} desc={t.trainingDesc} onClick={onOpenTraining} />
         </div>

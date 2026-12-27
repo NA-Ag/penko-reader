@@ -1,8 +1,10 @@
+import {shelves} from '../../utils/readerData';
+import Notebook from '../library/Notebook';
+import ReadingNook from '../library/ReadingNook';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { BookMeta, LanguageCode, Translation } from '../../types';
 import { fmt } from '../../utils/translations';
 import { ACCEPT_STRING } from '../../utils/formats';
-import { PenkoMascot } from '../PenkoMascot';
 import BookCover from '../library/BookCover';
 import { formatLabel, progressPercent, relativeTime } from '../library/bookVisuals';
 import { CloseIcon, DownloadIcon, GridIcon, PlusIcon, RowsIcon, SearchIcon, SpinnerIcon, StarIcon } from '../ui/Icons';
@@ -16,6 +18,10 @@ interface LibraryViewProps {
   books: BookMeta[];
   categories: string[];
   importing: boolean;
+  finishedOnly: boolean;
+  notebook: boolean;
+  setNotebook: (open:boolean)=>void;
+  onJump: (book:BookMeta,offset:number)=>void;
   layout: LibraryLayout;
   sort: LibrarySort;
   onLayoutChange: (layout: LibraryLayout) => void;
@@ -23,11 +29,13 @@ interface LibraryViewProps {
   onSelectBook: (book: BookMeta) => void;
   onImportFiles: (files: File[]) => void;
   onOpenBackup: () => void;
+  onOrganize:(ids:Set<string>)=>void;
+  onRename:(name:string)=>void;
   onAddCategory: () => void;
   onDeleteCategory: (category: string) => void;
 }
 
-type Filter = { kind: 'all' } | { kind: 'favorites' } | { kind: 'uncategorized' } | { kind: 'category'; name: string };
+type Filter = {kind:'unread'} | {kind:'reading'} | { kind: 'finished' } | { kind: 'all' } | { kind: 'favorites' } | { kind: 'uncategorized' } | { kind: 'category'; name: string };
 const sameFilter = (a: Filter, b: Filter) => a.kind === b.kind && (a.kind !== 'category' || a.name === (b as { name: string }).name);
 
 /** A book plus values derived once per library change, so search and sort stay cheap. */
@@ -42,12 +50,22 @@ const collatorFor = (lang: string) => {
 
 /** Your books as a cover grid (or a compact list), with search, sort and shelves. */
 const LibraryView: React.FC<LibraryViewProps> = ({
-  t, language, books, categories, importing, layout, sort, onLayoutChange, onSortChange,
-  onSelectBook, onImportFiles, onOpenBackup, onAddCategory, onDeleteCategory
+  t, language, books, categories, importing, finishedOnly, notebook, setNotebook, onJump, layout, sort, onLayoutChange, onSortChange,
+  onSelectBook, onImportFiles, onOpenBackup, onOrganize, onRename, onAddCategory, onDeleteCategory
 }) => {
+  const [selection,setSelection]=useState<Set<string>|null>(null);
+  const toggleBook=useCallback((book:BookMeta)=>setSelection(previous=>{
+    const next=new Set(previous);
+    if(!next.delete(book.id)) next.add(book.id);
+    return next;
+  }),[]);
+  const [size,setSize]=useState(()=>{
+    try {return Math.max(110,Math.min(230,Number(localStorage.getItem('reader-cover-width'))||140));}
+    catch {return 140;}
+  });
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [filter, setFilter] = useState<Filter>({ kind: 'all' });
+  const [filter, setFilter] = useState<Filter>({ kind: finishedOnly?'finished':'all' });
 
   // If the selected category disappears (deleted here or elsewhere), fall back to "All".
   useEffect(() => {
@@ -63,12 +81,15 @@ const LibraryView: React.FC<LibraryViewProps> = ({
   const visible = useMemo(() => {
     const q = deferredQuery.trim().toLocaleLowerCase(language);
     const collator = collatorFor(language);
-    const filtered = rows.filter(({ book, haystack }) => {
+    const filtered = rows.filter(({ book, haystack, pct }) => {
       if (q && !haystack.includes(q)) return false;
       switch (filter.kind) {
+        case 'unread': return pct===0;
+        case 'reading': return pct>0 && pct<100;
+        case 'finished': return pct>=100;
         case 'favorites': return Boolean(book.isFavorite);
-        case 'uncategorized': return !book.category;
-        case 'category': return book.category === filter.name;
+        case 'uncategorized': return !shelves(book).length;
+        case 'category': return shelves(book).includes(filter.name);
         default: return true;
       }
     });
@@ -103,12 +124,13 @@ const LibraryView: React.FC<LibraryViewProps> = ({
   );
 
   // ---------------------------------------------------------------- empty
+  if (notebook) return <Notebook books={books} t={t} onJump={onJump} onBack={()=>setNotebook(false)}/>;
   if (books.length === 0) {
     return (
       <div className="animate-in fade-in duration-300">
         <h1 className="display text-3xl">{t.library}</h1>
-        <div className="mt-10 border-2 border-dashed border-line rounded-2xl p-10 sm:p-16 flex flex-col items-center text-center gap-4">
-          <PenkoMascot size={80} pose="talk" />
+        <div className="mt-7 card hearth welcome-room space-y-3">
+          <ReadingNook/>
           <h2 className="display text-2xl">{t.emptyLibraryTitle}</h2>
           <p className="text-sm text-ink-soft max-w-md leading-relaxed">{t.emptyLibraryDesc}</p>
           <div className="mt-2">{importButton}</div>
@@ -122,6 +144,9 @@ const LibraryView: React.FC<LibraryViewProps> = ({
   const staticFilters: { f: Filter; label: React.ReactNode }[] = [
     { f: { kind: 'all' }, label: t.allBooks },
     { f: { kind: 'favorites' }, label: <><StarIcon size={13} filled /> {t.favorites}</> },
+    { f: { kind: 'reading' }, label:t.inProgress },
+    { f: { kind: 'unread' }, label:t.unread },
+    { f: { kind: 'finished' }, label: t.finished },
     { f: { kind: 'uncategorized' }, label: t.uncategorized },
   ];
 
@@ -130,9 +155,10 @@ const LibraryView: React.FC<LibraryViewProps> = ({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="display text-3xl">{t.library}</h1>
-          <p className="text-sm text-muted mt-1 tabular">{fmt(t.booksCount, { count: books.length })}</p>
+          <p className="text-sm text-muted mt-1 tabular">{books.length===1 ? t.oneBook : fmt(t.booksCount, { count: books.length })}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn btn-secondary" onClick={()=>setNotebook(true)}>{t.notebook} · {books.reduce((count,b)=>count+(b.notes?.length||0),0)}</button>
           <button onClick={onOpenBackup} className="btn btn-secondary btn-icon" title={t.backupModalTitle} aria-label={t.backupModalTitle}>
             <DownloadIcon size={18} />
           </button>
@@ -140,24 +166,42 @@ const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-full sm:w-auto sm:flex-1 sm:max-w-md">
+      <div className="library-controls">
+        <div className="relative min-w-0">
           <SearchIcon size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.search} className="input pl-9" aria-label={t.search} />
         </div>
-        <select value={sort} onChange={(e) => onSortChange(e.target.value as LibrarySort)} className="input flex-1 sm:flex-none sm:w-auto" aria-label={t.sortBy}>
+        <select value={sort} onChange={(e) => onSortChange(e.target.value as LibrarySort)} className="input min-w-0" aria-label={t.sortBy}>
           <option value="recent">{t.sortRecent}</option>
           <option value="title">{t.sortTitle}</option>
           <option value="author">{t.author}</option>
           <option value="progress">{t.progress}</option>
         </select>
-        <div className="segmented" role="group" aria-label={`${t.gridView} / ${t.listView}`}>
+        {layout==='grid' && <label className="cover-control hint flex gap-2 items-center">{t.coverSize}
+          <input type="range" className="flex-1 min-w-0 w-24" min="110" max="230" step="10" value={size} onChange={e=>{
+            setSize(Number(e.target.value));
+            try {localStorage.setItem('reader-cover-width',e.target.value);} catch { /* session only */ }
+          }}/></label>}
+        <div className="segmented"  role="group" aria-label={`${t.gridView} / ${t.listView}`}>
           <button aria-pressed={layout === 'grid'} onClick={() => onLayoutChange('grid')} title={t.gridView} aria-label={t.gridView}><GridIcon size={16} /></button>
           <button aria-pressed={layout === 'list'} onClick={() => onLayoutChange('list')} title={t.listView} aria-label={t.listView}><RowsIcon size={16} /></button>
         </div>
       </div>
 
-      <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap" role="group" aria-label={t.category}>
+      <div className="organize-row">
+        <button className="btn btn-secondary btn-sm" onClick={()=>setSelection(selection?null:new Set())}>
+          {selection?t.cancel:t.selectBooks}
+        </button>
+        {selection && <>
+          <button className="btn btn-ghost btn-sm" disabled={!visible.length}
+            onClick={()=>setSelection(new Set(visible.map(row=>row.book.id)))}>{t.selectVisible} ({visible.length})</button>
+          <button className="btn btn-primary btn-sm" disabled={!selection.size}
+            onClick={()=>{onOrganize(selection);setSelection(null);}}>{t.category} · {selection.size}</button>
+        </>}
+        {filter.kind==='category' && !selection && <button className="btn btn-ghost btn-sm" onClick={()=>onRename(filter.name)}>{t.renameShelf}</button>}
+      </div>
+      <div className="library-shelves">
+      <div className="shelf-filters flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap" role="group" aria-label={t.category}>
         {staticFilters.map(({ f, label }) => (
           <button key={f.kind} onClick={() => setFilter(f)} aria-pressed={sameFilter(filter, f)} className={`chip ${sameFilter(filter, f) ? 'chip-active' : ''}`}>{label}</button>
         ))}
@@ -180,19 +224,22 @@ const LibraryView: React.FC<LibraryViewProps> = ({
         <button onClick={onAddCategory} className="chip border-dashed text-muted"><PlusIcon size={13} /> {t.addCategory}</button>
       </div>
 
+      <div className="min-w-0">
       {visible.length === 0 ? (
-        <p className="text-sm text-muted py-16 text-center">{t.noResults}</p>
+        <p className="text-sm text-muted py-16 text-center">{query?t.noResults:<button className="btn btn-secondary" onClick={()=>setFilter({kind:'all'})}>{t.allBooks}</button>}</p>
       ) : layout === 'grid' ? (
-        <ul className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3 sm:gap-x-5 gap-y-6 sm:gap-y-8">
-          {visible.map(({ book, pct }) => <GridItem key={book.id} book={book} pct={pct} t={t} onSelect={onSelectBook} />)}
+        <ul style={{'--cover-size': size+'px'} as React.CSSProperties} className="grid book-grid gap-x-3 sm:gap-x-5 gap-y-6 sm:gap-y-8">
+          {visible.map(({ book, pct }) => <GridItem key={book.id} book={book} pct={pct} t={t} selected={selection?.has(book.id)} onSelect={selection?toggleBook:onSelectBook} />)}
         </ul>
       ) : (
         <ul className="card divide-y divide-line overflow-hidden">
-          {visible.map(({ book, pct }) => <ListItem key={book.id} book={book} pct={pct} t={t} language={language} onSelect={onSelectBook} />)}
+          {visible.map(({ book, pct }) => <ListItem key={book.id} book={book} pct={pct} t={t} language={language} selected={selection?.has(book.id)} onSelect={selection?toggleBook:onSelectBook} />)}
         </ul>
       )}
 
       <p className="hint text-center pt-4">{t.dropToImport}</p>
+      </div>
+      </div>
     </div>
   );
 };
@@ -212,11 +259,11 @@ const ProgressLine: React.FC<{ pct: number; t: Translation }> = ({ pct, t }) => 
 const TILE_STYLE: React.CSSProperties = { contentVisibility: 'auto', containIntrinsicSize: 'auto 320px' } as React.CSSProperties;
 const ROW_STYLE: React.CSSProperties = { contentVisibility: 'auto', containIntrinsicSize: 'auto 84px' } as React.CSSProperties;
 
-interface ItemProps { book: BookMeta; pct: number; t: Translation; onSelect: (book: BookMeta) => void }
+interface ItemProps { selected?:boolean; book: BookMeta; pct: number; t: Translation; onSelect: (book: BookMeta) => void }
 
-const GridItem = React.memo<ItemProps>(({ book, pct, t, onSelect }) => (
+const GridItem = React.memo<ItemProps>(({ book, pct, t, selected, onSelect }) => (
   <li style={TILE_STYLE}>
-    <button onClick={() => onSelect(book)} className="group w-full text-left flex flex-col" aria-label={`${book.title}, ${book.author || t.unknownAuthor}`}>
+    <button aria-pressed={selected} onClick={() => onSelect(book)} className="group w-full text-left flex flex-col" aria-label={`${book.title}, ${book.author || t.unknownAuthor}`}>
       <div className="relative transition-transform duration-200 group-hover:-translate-y-1">
         <BookCover book={book} size="sm" className="group-hover:shadow-lift transition-shadow" />
         {book.isFavorite && (
@@ -233,9 +280,9 @@ const GridItem = React.memo<ItemProps>(({ book, pct, t, onSelect }) => (
 ));
 GridItem.displayName = 'GridItem';
 
-const ListItem = React.memo<ItemProps & { language: LanguageCode }>(({ book, pct, t, language, onSelect }) => (
+const ListItem = React.memo<ItemProps & { language: LanguageCode }>(({ book, pct, t, language, selected, onSelect }) => (
   <li style={ROW_STYLE}>
-    <button onClick={() => onSelect(book)} className="w-full flex items-center gap-4 px-4 py-3 text-left hover:bg-sunken/60 transition-colors">
+    <button aria-pressed={selected} onClick={() => onSelect(book)} className="w-full flex items-center gap-4 px-4 py-3 text-left hover:bg-sunken/60 transition-colors">
       <div className="w-10 shrink-0"><BookCover book={book} size="xs" /></div>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-ink truncate flex items-center gap-1.5">

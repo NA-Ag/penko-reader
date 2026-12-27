@@ -51,6 +51,44 @@ export interface WpmLabels {
 }
 
 export interface Translation {
+  stats: string;
+  continuous: string;
+  selectBooks: string;
+  selectVisible: string;
+  renameShelf: string;
+  mixedShelves: string;
+  notebook: string;
+  inProgress: string;
+  unread: string;
+  exportNotes: string;
+  coverSize: string;
+  paragraphs: string;
+  indent: string;
+  justify: string;
+  measure: string;
+  readAgain: string;
+  play: string;
+  pausePractice: string;
+  editBook: string;
+  cover: string;
+  saveChanges: string;
+  oneBook: string;
+  findText: string;
+  notes: string;
+  notePrompt: string;
+  noNotes: string;
+  twoPages: string;
+  stopped: string;
+  voiceMissing: string;
+  storeError: string;
+  retry: string;
+  backupExisting: string;
+  skipped: string;
+  replaceBooks: string;
+  readTime: string;
+  goal: string;
+  speedStats: string;
+
   title: string;
   subtitle: string;
   pastePlaceholder: string;
@@ -282,7 +320,17 @@ export interface Drawing {
   points: { x: number; y: number }[];
 }
 
+export interface TextNote {
+  shade?: number;
+  id: string;
+  start: number;
+  end: number;
+  excerpt: string;
+  note: string;
+}
+
 export interface Bookmark {
+  offset?: number;
   id: string;
   /** 1-based page number when the bookmark was made (PDFs: always exact). */
   page: number;
@@ -312,7 +360,10 @@ export interface StoredBook {
   highlights?: Highlight[];
   drawings?: Drawing[];
   category?: string;
+  extraCategories?: string[];
   bookmarks?: Bookmark[];
+  textOffset?: number;
+  notes?: TextNote[];
   /** Detected or user-chosen language of the book content. */
   language?: LanguageCode;
   /** Position saved by the RSVP speed reader (token index), separate from the paged reader. */

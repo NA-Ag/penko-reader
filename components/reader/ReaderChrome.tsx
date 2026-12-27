@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Translation } from '../../types';
 import {
   BackIcon, BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, EraserIcon,
-  HighlighterIcon, ListIcon, PenIcon, SpeakerIcon, StopIcon
+  SearchIcon, HighlighterIcon, ListIcon, PenIcon, SpeakerIcon, StopIcon
 } from '../ui/Icons';
 import { AnnotationTool } from './pageThemes';
 
@@ -19,6 +19,7 @@ interface TopBarProps {
   tool: AnnotationTool;
   settingsOpen: boolean;
   onOpenSidebar: () => void;
+  onSearch: () => void;
   onBack: () => void;
   onToggleBookmark: () => void;
   onToolChange: (tool: AnnotationTool) => void;
@@ -29,11 +30,13 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   t, title, visible, isPdf, bookmarked, tool, settingsOpen,
-  onOpenSidebar, onBack, onToggleBookmark, onToolChange, onToggleSettings, children
+  onOpenSidebar, onSearch, onBack, onToggleBookmark, onToolChange, onToggleSettings, children
 }) => {
+  const [expanded,setExpanded]=useState(false);
+  useEffect(()=>{if(!visible || settingsOpen) setExpanded(false);},[visible,settingsOpen]);
   const toolButton = (id: Exclude<AnnotationTool, 'none'>, label: string, icon: React.ReactNode) => (
     <button
-      onClick={() => onToolChange(tool === id ? 'none' : id)}
+      onClick={() => {onToolChange(tool === id ? 'none' : id); setExpanded(false);}}
       className={`${ICON_BTN} ${tool === id ? TOOL_ON : ''}`}
       title={label}
       aria-label={label}
@@ -62,6 +65,9 @@ export const TopBar: React.FC<TopBarProps> = ({
         <h1 className="text-sm font-medium truncate text-center flex-1 min-w-0 px-2">{title}</h1>
 
         <div className="flex items-center gap-0.5 relative shrink-0">
+          {!isPdf && <button className={ICON_BTN} title={t.findText} aria-label={t.findText} onClick={onSearch}>
+            <SearchIcon size={18}/>
+          </button>}
           <button
             onClick={onToggleBookmark}
             className={`${ICON_BTN} ${bookmarked ? 'text-accent hover:text-accent' : ''}`}
@@ -74,11 +80,17 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {isPdf && (
             <>
+              <button className={ICON_BTN+' sm:!hidden '+(tool!=='none'?TOOL_ON:'')} aria-label={t.highlightTool+' / '+t.penTool+' / '+t.eraserTool}
+                aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
+                {tool==='erase'?<EraserIcon size={19}/>:tool==='highlight'?<HighlighterIcon size={19}/>:<PenIcon size={19}/>}
+              </button>
+              <div className={'pdf-tools '+(expanded?'expanded':'')}>
               <span className="w-px h-5 bg-line mx-1" aria-hidden="true" />
               {toolButton('highlight', t.highlightTool, <HighlighterIcon size={20} />)}
               {toolButton('pen', t.penTool, <PenIcon size={20} />)}
               {toolButton('erase', t.eraserTool, <EraserIcon size={20} />)}
               <span className="w-px h-5 bg-line mx-1" aria-hidden="true" />
+              </div>
             </>
           )}
 

@@ -1,3 +1,4 @@
+import {shelves} from './utils/readerData';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppView, BookMeta, LanguageCode, ReaderStatus, StoredBook } from './types';
 import { fmt, getTranslation, loadTranslation } from './utils/translations';
@@ -73,10 +74,14 @@ const App: React.FC = () => {
     return () => { cancelled = true; };
   }, [settings.language]);
   const library = useLibrary();
+  const [practice,setPractice]=useState<{text:string;start:number;book:BookMeta}>();
+  const [notebook,setNotebook]=useState(false);
+  const [finishedOnly,setFinishedOnly]=useState(false);
   const install = useInstallPrompt();
 
   const [view, setView] = useState<AppView>(settings.lastView);
   const [currentBookId, setCurrentBookId] = useState<string | null>(settings.lastView === 'book-reader' ? settings.lastBookId : null);
+  const [openingOffset,setOpeningOffset]=useState<number>();
   const [openedBook, setOpenedBook] = useState<StoredBook | null>(null);
   const [rsvpBookId, setRsvpBookId] = useState<string | null>(null);
   const [loadingBook, setLoadingBook] = useState(false);
@@ -86,7 +91,9 @@ const App: React.FC = () => {
   // Dialogs
   const [selectedBook, setSelectedBook] = useState<BookMeta | null>(null);
   const [bookToDelete, setBookToDelete] = useState<BookMeta | null>(null);
-  const [bookToCategorize, setBookToCategorize] = useState<BookMeta | null>(null);
+  const [organizing,setOrganizing]=useState<Set<string>|null>(null);
+  const [renaming,setRenaming]=useState<string>();
+  const categories=useMemo(()=>[...new Set([...settings.categories,...library.books.flatMap(shelves)])],[settings.categories,library.books]);
   const [categoryToDelete, setCategoryToDelete] = useState<string | null>(null);
   const [isAddCategoryOpen, setAddCategoryOpen] = useState(false);
   const [isBackupOpen, setBackupOpen] = useState(false);
@@ -129,7 +136,10 @@ const App: React.FC = () => {
 
   // --- navigation -----------------------------------------------------------
   const navigate = useCallback((next: AppView) => {
+    if (next !== 'training') setPractice(undefined);
     if (next !== 'reader') playerPause();
+    if(next!=='library' && next!=='book-reader') setNotebook(false);
+    setFinishedOnly(false);
     setView(next);
     window.scrollTo({ top: 0 });
   }, [playerPause]);
@@ -145,24 +155,23 @@ const App: React.FC = () => {
   }, [playerLoad, update]);
 
   /** Load a book's content into the paged reader. */
-  const loadIntoReader = useCallback((id: string) => {
+  const loadIntoReader = useCallback((id: string, offset?:number) => {
     const request = ++openRequest.current;
     setOpenedBook(null);
     library.loadBook(id).then(book => {
       if (request !== openRequest.current) return;
       if (book) {
+        setOpeningOffset(offset);
         setOpenedBook(book);
-      } else {
-        setCurrentBookId(null);
-        setView('library');
-      }
+      } else throw Error('Missing book content');
     }).catch(err => {
       console.error('Could not open book', err);
       if (request !== openRequest.current) return;
+      pushToasts([{kind:'error',text:t.storeError}]);
       setCurrentBookId(null);
       setView('library');
     });
-  }, [library.loadBook]);
+  }, [library.loadBook,pushToasts,t]);
 
   // After a reload, reopen the book that was on screen (or fall back to home if it's gone).
   const reopenedRef = useRef(false);
@@ -200,11 +209,11 @@ const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [rsvpStatus, rawIndex, rawTokens]);
 
-  const openBook = useCallback((book: BookMeta) => {
+  const openBook = useCallback((book: BookMeta, offset?:number) => {
     setSelectedBook(null);
     setCurrentBookId(book.id);
     library.touch(book.id);
-    loadIntoReader(book.id);
+    loadIntoReader(book.id,offset);
     navigate('book-reader');
   }, [library, loadIntoReader, navigate]);
 
@@ -258,7 +267,23 @@ const App: React.FC = () => {
     playerLoad(text, lang, 0);
   }, [playerLoad, update]);
 
-  const openReader = useCallback(() => navigate('reader'), [navigate]);
+  const openReader = useCallback(() => {
+    if (rsvpBookId) {
+      ++rsvpRequest.current;
+      setLoadingBook(false);
+      setRsvpBookId(null);
+      rsvpSource.current=null;
+      playerClear();
+      const saved=readResume();
+      if (saved) {
+        rsvpSource.current={kind:'text'};
+        setResumeText(saved.text);
+        playerLoad(saved.text,saved.lang,saved.index);
+        update({contentLanguage:saved.lang});
+      }
+    }
+    navigate('reader');
+  }, [navigate,rsvpBookId,playerClear,playerLoad,update]);
 
   const continueBook = useCallback((book: BookMeta) => {
     if (book.fileType !== 'pdf' && (book.rsvpProgress || 0) > (book.progress || 0)) speedReadBook(book);
@@ -332,8 +357,12 @@ const App: React.FC = () => {
       t={t}
       language={settings.language}
       books={library.books}
-      categories={settings.categories}
+      categories={categories}
       importing={library.importing}
+      notebook={notebook}
+      setNotebook={setNotebook}
+      onJump={openBook}
+      finishedOnly={finishedOnly}
       layout={settings.libraryLayout}
       sort={settings.librarySort}
       onLayoutChange={(libraryLayout) => update({ libraryLayout })}
@@ -343,6 +372,8 @@ const App: React.FC = () => {
       onOpenBackup={() => setBackupOpen(true)}
       onAddCategory={() => setAddCategoryOpen(true)}
       onDeleteCategory={setCategoryToDelete}
+      onOrganize={setOrganizing}
+      onRename={name=>{setRenaming(name);setAddCategoryOpen(true);}}
     />
   );
 
@@ -351,6 +382,15 @@ const App: React.FC = () => {
       <BookReader
         key={openedBook.id}
         book={openedBook}
+        openingOffset={openingOffset}
+        wpm={settings.wpm}
+        language={settings.contentLanguage}
+        onPractice={(text,start)=>{
+          if (!currentBook) return;
+          setPractice({text,start,book:currentBook});
+          setOpenedBook(null);
+          navigate('training');
+        }}
         onBack={() => { setOpenedBook(null); navigate('library'); }}
         onUpdateBook={handleBookUpdate}
         t={t}
@@ -361,7 +401,7 @@ const App: React.FC = () => {
 
   return (
     <div className={settings.dyslexicMode ? 'font-dyslexic' : ''}>
-      <AppShell t={t} view={view} immersive={immersive} onNavigate={(v) => (v === 'reader' ? openReader() : navigate(v))} onOpenSettings={() => setSettingsOpen(true)}>
+      {!library.loadFailed && <AppShell t={t} view={view} immersive={immersive} onNavigate={(v) => (v === 'reader' ? openReader() : navigate(v))} onOpenSettings={() => setSettingsOpen(true)}>
         {view === 'home' && (
           <HomeView
             t={t}
@@ -372,6 +412,7 @@ const App: React.FC = () => {
             onSpeedRead={speedReadBook}
             onSelectBook={setSelectedBook}
             onOpenLibrary={() => navigate('library')}
+            onFinished={()=>{navigate('library');setFinishedOnly(true);}}
             onOpenReader={openReader}
             onOpenTraining={() => navigate('training')}
             onImportClick={() => importInputRef.current?.click()}
@@ -402,18 +443,19 @@ const App: React.FC = () => {
           <Suspense fallback={<PageFallback />}>
             <TrainingView
               t={t}
-              contentLanguage={settings.contentLanguage}
+              initialPassage={practice?.text}
+              contentLanguage={practice?.book.language||settings.contentLanguage}
               fontSize={settings.fontSize}
               dyslexicMode={settings.dyslexicMode}
               pauseOnPunctuation={settings.pauseOnPunctuation}
-              onBack={() => navigate('home')}
+              onBack={()=>practice?openBook(practice.book,practice.start):navigate('home')}
               onSessionSaved={() => setStatsVersion(v => v + 1)}
             />
           </Suspense>
         )}
 
         {view === 'book-reader' && bookReaderBody}
-      </AppShell>
+      </AppShell>}
 
       <input ref={importInputRef} type="file" className="hidden" multiple accept={ACCEPT_STRING}
         onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ''; if (files.length) { importFiles(files); navigate('library'); } }} />
@@ -428,6 +470,9 @@ const App: React.FC = () => {
         </div>
       )}
 
+      {(library.saveFailed || library.loadFailed) && <div role="alert" className="fixed inset-x-3 top-3 mx-auto max-w-lg p-4 card shadow-dialog z-[200] flex gap-4 items-center">
+        {t.storeError}<button className="btn btn-primary" onClick={library.retry}>{t.retry}</button>
+      </div>}
       <Toasts toasts={toasts} onDismiss={(id) => setToasts(prev => prev.filter(x => x.id !== id))} />
 
       {/* ---------------------------------------------------------- dialogs */}
@@ -449,13 +494,14 @@ const App: React.FC = () => {
 
       <BookDetailModal
         book={selectedBook}
+        onEdit={edited=>{library.updateBook(edited);setSelectedBook(edited);}}
         t={t}
         language={settings.language}
         onClose={() => setSelectedBook(null)}
         onOpen={openBook}
         onSpeedRead={speedReadBook}
         onToggleFavorite={(book) => { library.toggleFavorite(book.id); setSelectedBook({ ...book, isFavorite: !book.isFavorite }); }}
-        onCategory={(book) => { setSelectedBook(null); setBookToCategorize(book); }}
+        onCategory={(book) => { setSelectedBook(null); setOrganizing(new Set([book.id])); }}
         onDelete={(book) => { setSelectedBook(null); setBookToDelete(book); }}
       />
 
@@ -468,7 +514,11 @@ const App: React.FC = () => {
         onCancel={() => setBookToDelete(null)}
         onConfirm={async () => {
           if (!bookToDelete) return;
-          await library.removeBook(bookToDelete.id);
+          if (!await library.removeBook(bookToDelete.id)) {
+            setBookToDelete(null);
+            pushToasts([{kind:'error',text:t.storeError}]);
+            return;
+          }
           if (currentBookId === bookToDelete.id) { setCurrentBookId(null); setOpenedBook(null); }
           if (rsvpBookId === bookToDelete.id) { setRsvpBookId(null); rsvpSource.current = null; playerClear(); }
           setBookToDelete(null);
@@ -484,35 +534,43 @@ const App: React.FC = () => {
         onCancel={() => setCategoryToDelete(null)}
         onConfirm={() => {
           if (!categoryToDelete) return;
-          library.clearCategory(categoryToDelete);
+          library.organize(null,new Map([[categoryToDelete,false]]));
           update(s => ({ categories: s.categories.filter(c => c !== categoryToDelete) }));
           setCategoryToDelete(null);
         }}
       />
 
-      <AssignCategoryModal
-        isOpen={Boolean(bookToCategorize)}
-        t={t}
-        categories={settings.categories}
-        currentCategory={bookToCategorize?.category}
-        onAssign={(category) => { if (bookToCategorize) library.assignCategory(bookToCategorize.id, category); setBookToCategorize(null); }}
-        onCreateNew={() => { setBookToCategorize(null); setAddCategoryOpen(true); }}
-        onClose={() => setBookToCategorize(null)}
-      />
+      {organizing && <AssignCategoryModal t={t} categories={categories} books={library.books.filter(b=>organizing.has(b.id))}
+        onAssign={(changes,created)=>{
+          library.organize(organizing,changes);
+          update({categories:[...categories,...created]});
+          setOrganizing(null);
+        }}
+        onClose={()=>setOrganizing(null)}
+      />}
 
       <AddCategoryModal
         isOpen={isAddCategoryOpen}
         t={t}
-        existing={settings.categories}
-        onAdd={(name) => update(s => ({ categories: [...s.categories, name] }))}
-        onClose={() => setAddCategoryOpen(false)}
+        existing={categories} initial={renaming}
+        onAdd={name=>{
+          if(renaming) library.organize(null,new Map(),[renaming,name]);
+          update({categories:renaming?categories.map(c=>c===renaming?name:c):[...categories,name]});
+        }}
+        onClose={()=>{setAddCategoryOpen(false);setRenaming(undefined);}}
       />
 
       <BackupModal
         isOpen={isBackupOpen}
         t={t}
-        onExport={library.exportBackup}
-        onRestore={library.restoreBackup}
+        ids={isBackupOpen ? library.books.map(b=>b.id) : []}
+        onExport={()=>library.exportBackup(categories)}
+        onRestore={async(plan,replace)=>{
+          const restored=await library.restoreBackup(plan,replace);
+          const found=restored.flatMap(shelves);
+          update(s=>({categories:[...new Set([...s.categories,...plan.categories,...found])]}));
+          return restored.length;
+        }}
         onClose={() => setBackupOpen(false)}
       />
 

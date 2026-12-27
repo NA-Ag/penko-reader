@@ -11,6 +11,7 @@ import { PenkoMascot } from '../PenkoMascot';
 import { BackIcon, BoltIcon, BookOpenIcon, CheckIcon, PauseIcon, PlayIcon, RestartIcon, StopIcon } from '../ui/Icons';
 
 interface TrainingViewProps {
+  initialPassage?:string;
   t: Translation;
   contentLanguage: LanguageCode;
   fontSize: number;
@@ -23,6 +24,7 @@ interface TrainingViewProps {
 type Screen = 'setup' | 'running' | 'results';
 
 interface DrillResult {
+  stopped:boolean;
   words: number;
   durationMs: number;
   wpm: number;
@@ -73,7 +75,7 @@ const StepHeading: React.FC<{ n: number; label: string }> = ({ n, label }) => (
   </h2>
 );
 
-const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSize, dyslexicMode, pauseOnPunctuation, onBack, onSessionSaved }) => {
+const TrainingView: React.FC<TrainingViewProps> = ({ t, initialPassage, contentLanguage, fontSize, dyslexicMode, pauseOnPunctuation, onBack, onSessionSaved }) => {
   const [screen, setScreen] = useState<Screen>('setup');
   const [drill, setDrill] = useState<TrainingDrill>('ramp');
 
@@ -89,8 +91,8 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
   const [passageLang, setPassageLang] = useState<LanguageCode>(contentLanguage);
   const [bookIndex, setBookIndex] = useState(0);
   const [chapterIndex, setChapterIndex] = useState(0);
-  const [useOwnText, setUseOwnText] = useState(false);
-  const [ownText, setOwnText] = useState('');
+  const [useOwnText, setUseOwnText] = useState(Boolean(initialPassage));
+  const [ownText, setOwnText] = useState(initialPassage||'');
 
   const [result, setResult] = useState<DrillResult | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -111,7 +113,7 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
   const activeChunk = drill === 'chunk' ? chunkSize : 1;
   const initialWpm = drill === 'ramp' ? rampStart : drill === 'sprint' ? sprintWpm : chunkWpm;
 
-  const finishRef = useRef<() => void>(() => {});
+  const finishRef = useRef<(stopped?:boolean) => void>(() => {});
 
   const player = useRsvpPlayer({
     initialWpm,
@@ -123,16 +125,16 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
   const { status, currentIndex, tokens, getSession, setWpm, load, play, toggle, stop, pause, progress } = player;
 
   // --- finishing a drill ------------------------------------------------------
-  const finish = useCallback(() => {
+  const finish = useCallback((stopped=false) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
     const snap = getSession();
     pause(); // no-op unless playing
 
     const previousBest = summarize(loadSessions()).bestTrainingWpm;
-    const isRecord = snap.words >= 30 && snap.wpm > previousBest;
+    const isRecord = !stopped && snap.words >= 30 && snap.wpm > previousBest;
 
-    if (snap.words >= 10) {
+    if (!stopped && snap.words >= 10) {
       const saved = addSession({
         date: Date.now(),
         words: snap.words,
@@ -147,7 +149,7 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
       setStatsKey(k => k + 1);
     }
 
-    setResult({ words: snap.words, durationMs: snap.durationMs, wpm: snap.wpm, peakWpm: snap.peakWpm, isRecord });
+    setResult({ stopped, words: snap.words, durationMs: snap.durationMs, wpm: snap.wpm, peakWpm: snap.peakWpm, isRecord });
     setScreen('results');
   }, [getSession, pause, drill, passageLang, onSessionSaved]);
   finishRef.current = finish;
@@ -202,7 +204,7 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
         toggle();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        finishRef.current();
+        finishRef.current(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -293,7 +295,7 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
           <button type="button" onClick={toggle} aria-label={isPlaying ? 'Pause' : t.resume} className="btn btn-secondary">
             {isPlaying ? <><PauseIcon size={16} /> Pause</> : <><PlayIcon size={16} /> {t.resume}</>}
           </button>
-          <button type="button" onClick={() => finishRef.current()} className="btn btn-secondary">
+          <button type="button" onClick={() => finishRef.current(true)} className="btn btn-secondary">
             <StopIcon size={16} /> {t.stopDrill}
           </button>
         </div>
@@ -308,10 +310,10 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
       <div className="flex-1 w-full flex flex-col items-center justify-center py-8 animate-in fade-in duration-300">
         <div className="card w-full max-w-lg p-6 md:p-8 flex flex-col items-center gap-6 text-center">
           <div className="w-16 h-16 rounded-2xl bg-sunken flex items-center justify-center">
-            <PenkoMascot size={52} pose="jump" showBook={false} />
+            <PenkoMascot size={52} pose={result.stopped ? "idle" : "jump"} showBook={false} />
           </div>
           <div className="flex flex-col gap-1.5 items-center">
-            <h1 className="display text-2xl md:text-3xl">{t.drillComplete}</h1>
+            <h1 className="display text-2xl md:text-3xl">{result.stopped ? t.stopped : t.drillComplete}</h1>
             <span className="text-sm text-muted">{drillTitle}</span>
             {result.isRecord && (
               <span className="mt-2 inline-flex items-center gap-1.5 bg-accent-soft text-accent-ink rounded-full px-3 py-1 text-xs font-medium animate-in fade-in zoom-in-95 duration-300">
@@ -396,6 +398,7 @@ const TrainingView: React.FC<TrainingViewProps> = ({ t, contentLanguage, fontSiz
         <section className="flex flex-col gap-3 min-w-0">
           <StepHeading n={2} label={t.passage} />
           <div className="card p-5 flex flex-col gap-4">
+            {initialPassage && <button className="btn btn-secondary" onClick={onBack}><BackIcon size={16}/>{t.continueReading}</button>}
             <Toggle label={t.useOwnText} checked={useOwnText} onChange={() => setUseOwnText(v => !v)} />
 
             {useOwnText ? (

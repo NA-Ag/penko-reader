@@ -69,27 +69,3 @@ export const splitSentences = (text: string): string[] => {
   return out;
 };
 
-/** First ~N characters of text that sits on the current page of a column-paged container. */
-export const visibleTextSnippet = (container: HTMLElement, maxChars = 40): string | null => {
-  const rect = container.getBoundingClientRect();
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-  let n: Node | null;
-  let steps = 0;
-  const range = document.createRange();
-  while ((n = walker.nextNode()) && steps < 20000) {
-    steps++;
-    const text = n.textContent || '';
-    if (!text.trim()) continue;
-    range.selectNodeContents(n);
-    const rects = range.getClientRects();
-    for (let i = 0; i < rects.length; i++) {
-      const r = rects[i];
-      if (r.width === 0) continue;
-      if (r.left >= rect.left - 1 && r.left < rect.right && r.top >= rect.top - 1 && r.bottom <= rect.bottom + 1) {
-        const snippet = text.trim().slice(0, maxChars);
-        return snippet.length < text.trim().length ? `${snippet}…` : snippet;
-      }
-    }
-  }
-  return null;
-};

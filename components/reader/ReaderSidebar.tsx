@@ -1,11 +1,13 @@
+import {Passages, type PassageProps} from './Passages';
 import React from 'react';
 import { Bookmark, Translation } from '../../types';
 import { CloseIcon, TrashIcon } from '../ui/Icons';
 import { TocEntry } from './processContent';
 
-export type SidebarTab = 'toc' | 'bookmarks';
+export type SidebarTab = 'toc' | 'bookmarks' | 'notes';
 
 interface ReaderSidebarProps {
+  passages?: PassageProps;
   t: Translation;
   open: boolean;
   tab: SidebarTab;
@@ -15,23 +17,23 @@ interface ReaderSidebarProps {
   currentPage: number;
   onTabChange: (tab: SidebarTab) => void;
   onSelectChapter: (tocIndex: number) => void;
-  onSelectBookmark: (page: number) => void;
+  onSelectBookmark: (bookmark: Bookmark) => void;
   onRemoveBookmark: (id: string) => void;
   onClose: () => void;
 }
 
 const ReaderSidebar: React.FC<ReaderSidebarProps> = ({
-  t, open, tab, toc, chapterIndex, bookmarks, currentPage,
+  t, passages, open, tab, toc, chapterIndex, bookmarks, currentPage,
   onTabChange, onSelectChapter, onSelectBookmark, onRemoveBookmark, onClose
 }) => (
   <>
     <aside
-      className={`absolute top-0 left-0 bottom-0 w-80 max-w-[85vw] z-40 shadow-dialog transform transition-transform duration-300 bg-surface text-ink border-r border-line flex flex-col pt-safe ${open ? 'translate-x-0' : '-translate-x-full'}`}
+      className={`absolute top-0 left-0 bottom-0 w-96 max-w-[96vw] z-40 shadow-dialog transform transition-transform duration-300 bg-surface text-ink border-r border-line flex flex-col pt-safe ${open ? 'translate-x-0' : '-translate-x-full'}`}
       aria-hidden={!open}
       inert={!open}
     >
-      <div className="h-14 flex items-center justify-between gap-2 px-3 border-b border-line shrink-0">
-        <div className="segmented flex-1" role="tablist">
+      <div className="min-h-14 py-2 flex items-center justify-between gap-2 px-3 border-b border-line shrink-0">
+        <div className="segmented flex-1 flex-wrap min-w-0" role="tablist">
           <button role="tab" onClick={() => onTabChange('toc')} aria-selected={tab === 'toc'}>
             {t.chapters}
           </button>
@@ -39,16 +41,18 @@ const ReaderSidebar: React.FC<ReaderSidebarProps> = ({
             {t.bookmarks}
             {bookmarks.length > 0 && <span className="tabular text-muted">{bookmarks.length}</span>}
           </button>
+          {passages && <button role="tab" onClick={()=>onTabChange('notes')} aria-selected={tab==='notes'}>{t.notes} ({passages.notes.length})</button>}
         </div>
         <button onClick={onClose} className="btn btn-ghost btn-sm btn-icon" aria-label={t.close}>
           <CloseIcon size={18} />
         </button>
       </div>
 
+
       {/* Only build the (possibly long) lists while the drawer is open. */}
       {open && (
         <div className="overflow-y-auto scroll-thin flex-1 p-2">
-          {tab === 'toc' ? (
+          {tab==='notes' && passages ? <Passages {...passages}/> : tab === 'toc' ? (
             toc.length > 0 ? (
               <ol className="flex flex-col">
                 {toc.map((item) => {
@@ -74,7 +78,7 @@ const ReaderSidebar: React.FC<ReaderSidebarProps> = ({
             <ul className="flex flex-col">
               {bookmarks.map((bm) => (
                 <li key={bm.id} className={`group flex items-center gap-1 rounded-md ${bm.page === currentPage ? 'bg-sunken' : ''}`}>
-                  <button onClick={() => onSelectBookmark(bm.page)} className="flex-1 min-w-0 text-left py-2.5 px-3 rounded-md hover:bg-sunken transition-colors">
+                  <button onClick={() => onSelectBookmark(bm)} className="flex-1 min-w-0 text-left py-2.5 px-3 rounded-md hover:bg-sunken transition-colors">
                     <div className="text-sm text-ink truncate">{bm.label}</div>
                     <div className="text-xs text-muted tabular">{t.page} {bm.page}</div>
                   </button>

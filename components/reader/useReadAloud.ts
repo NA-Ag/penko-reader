@@ -17,8 +17,7 @@ const pickVoice = (lang?: string): SpeechSynthesisVoice | null => {
   const short = l.split('-')[0];
   return (
     voiceCache.find(v => v.lang.toLowerCase() === l && v.localService) ||
-    voiceCache.find(v => v.lang.toLowerCase() === l) ||
-    voiceCache.find(v => v.lang.toLowerCase().startsWith(short)) ||
+    voiceCache.find(v => v.localService && v.lang.toLowerCase().split('-')[0] === short) ||
     null
   );
 };
@@ -58,7 +57,8 @@ export const useReadAloud = () => {
     u.rate = rateRef.current;
     if (langRef.current) u.lang = langRef.current;
     const voice = pickVoice(langRef.current);
-    if (voice) u.voice = voice;
+    if (!voice) { stop(); return; }
+    u.voice = voice;
     const advance = () => {
       if (!activeRef.current || utteranceRef.current !== u) return;
       indexRef.current += 1;
@@ -101,5 +101,5 @@ export const useReadAloud = () => {
     };
   }, []);
 
-  return useMemo(() => ({ supported, speaking, start, stop, setRate }), [speaking, start, stop, setRate]);
+  return useMemo(() => ({ supported, hasVoice: (lang:string) => !!pickVoice(lang), speaking, start, stop, setRate }), [speaking, start, stop, setRate]);
 };

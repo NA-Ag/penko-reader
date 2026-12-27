@@ -1,3 +1,4 @@
+import { completeBooks } from './readerData';
 import { BookMeta, StoredBook } from '../types';
 
 /**
@@ -89,7 +90,7 @@ const run = <T,>(store: string, mode: IDBTransactionMode, op: (s: IDBObjectStore
 const writeBoth = (fn: (meta: IDBObjectStore, content: IDBObjectStore) => void): Promise<void> =>
   openDB().then(db => new Promise<void>((resolve, reject) => {
     const tx = db.transaction([META, CONTENT], 'readwrite');
-    fn(tx.objectStore(META), tx.objectStore(CONTENT));
+    try { fn(tx.objectStore(META), tx.objectStore(CONTENT)); } catch(error) { tx.abort(); reject(error); return; }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
@@ -113,7 +114,7 @@ export const saveMetaMany = (books: BookMeta[]): Promise<void> =>
     if (books.length === 0) return resolve();
     const tx = db.transaction(META, 'readwrite');
     const store = tx.objectStore(META);
-    books.forEach(b => store.put(splitBook(b).meta));
+    try { books.forEach(b => store.put(splitBook(b).meta)); } catch(error) { tx.abort(); reject(error); return; }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
@@ -126,12 +127,13 @@ export const saveBookWithContent = (book: StoredBook): Promise<void> =>
     contentStore.put({ id: meta.id, content: content ?? '' } satisfies ContentRecord);
   });
 
-export const saveBooksWithContent = (books: StoredBook[]): Promise<void> =>
+export const saveBooksWithContent = (books: StoredBook[], replace=false): Promise<void> =>
   writeBoth((metaStore, contentStore) => {
     for (const book of books) {
       const { meta, content } = splitBook(book);
-      metaStore.put(meta);
-      contentStore.put({ id: meta.id, content: content ?? '' } satisfies ContentRecord);
+      const method=replace?'put':'add';
+      metaStore[method](meta);
+      contentStore[method]({id:meta.id,content:content??''} satisfies ContentRecord);
     }
   });
 
@@ -149,8 +151,8 @@ export const loadAllBooks = async (): Promise<StoredBook[]> => {
     const metaReq = tx.objectStore(META).getAll() as IDBRequest<BookMeta[]>;
     const contentReq = tx.objectStore(CONTENT).getAll() as IDBRequest<ContentRecord[]>;
     tx.oncomplete = () => {
-      const byId = new Map(contentReq.result.map(c => [c.id, c.content]));
-      resolve(metaReq.result.map(m => ({ ...m, content: byId.get(m.id) ?? '' })));
+      try { resolve(completeBooks(metaReq.result,contentReq.result)); }
+      catch(error) { reject(error); }
     };
     tx.onerror = () => reject(tx.error);
   });

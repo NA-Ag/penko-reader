@@ -38,7 +38,7 @@ const AppShell: React.FC<AppShellProps> = ({ t, view, immersive, onNavigate, onO
   if (immersive) return <>{children}</>;
 
   return (
-    <div className="min-h-screen">
+    <div className="reader-shell min-h-screen">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] btn btn-secondary">Skip to content</a>
       {/* Desktop sidebar */}
       <aside className="hidden md:flex fixed inset-y-0 left-0 w-60 flex-col border-r border-line bg-canvas px-4 py-5 z-30">
@@ -79,7 +79,7 @@ const AppShell: React.FC<AppShellProps> = ({ t, view, immersive, onNavigate, onO
       </header>
 
       <main id="main" className="md:pl-60">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 pt-6 md:pt-10 pb-28 md:pb-16">
+        <div className={`${view==='library'||view==='home'?'reading-room':'max-w-6xl'} mx-auto px-4 sm:px-6 lg:px-10 pt-6 md:pt-10 pb-28 md:pb-16`}>
           {children}
         </div>
       </main>

@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Drawing, Highlight, StoredBook, Translation } from '../types';
-import { stripHtml } from '../utils/tokenizer';
-import { AnnotationTool, PAGE_THEMES, useReaderPrefs } from './reader/pageThemes';
+import PassagePlayer from './reader/PassagePlayer';
+import type {TextNote,LanguageCode} from '../types';
+import Dialog from './ui/Dialog';
+import {useReadingTime} from '../hooks/useReadingTime';
+import { AnnotationTool, HIGHLIGHT_COLORS, PAGE_THEMES, useReaderPrefs } from './reader/pageThemes';
 import { processContent } from './reader/processContent';
 import PagedText, { PageChangeReason, PagedTextHandle } from './reader/PagedText';
 import PdfView from './reader/PdfView';
@@ -13,6 +16,10 @@ import { useReadAloud } from './reader/useReadAloud';
 
 interface BookReaderProps {
   book: StoredBook;
+  openingOffset?: number;
+  wpm:number;
+  language:LanguageCode;
+  onPractice:(text:string,start:number)=>void;
   onBack: () => void;
   onUpdateBook: (book: StoredBook) => void;
   t: Translation;
@@ -22,7 +29,6 @@ interface BookReaderProps {
 const EMPTY_HIGHLIGHTS: Highlight[] = [];
 const EMPTY_DRAWINGS: Drawing[] = [];
 const EMPTY_BOOKMARKS: Bookmark[] = [];
-const PROGRESS_DEBOUNCE_MS = 600;
 /** How much text to queue for read-aloud at once (~5 hours of speech). */
 const READ_ALOUD_WINDOW = 300_000;
 
@@ -30,7 +36,14 @@ const READ_ALOUD_WINDOW = 300_000;
  * The full-screen book reader. Orchestrates page state, progress saving, bookmarks and
  * read-aloud; rendering lives in reader/PagedText (EPUB, text, …) and reader/PdfView.
  */
-const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, onDefine }) => {
+const BookReader: React.FC<BookReaderProps> = ({ book, openingOffset, wpm, language, onPractice, onBack, onUpdateBook, t, onDefine }) => {
+  useReadingTime();
+  const [snippet,setSnippet]=useState('');
+  const [selection,setSelection]=useState<Omit<TextNote,'note'|'id'>>();
+  const [draft,setDraft]=useState<TextNote>();
+  const [voiceMissing,setVoiceMissing]=useState(false);
+  const [layoutVersion,setLayoutVersion]=useState(0);
+  const text=useCallback(()=>pagedRef.current?.text() || '',[]);
   const isPdf = book.fileType === 'pdf';
 
   // Always-current references so callbacks can stay stable (keeps PagedText from re-rendering).
@@ -95,36 +108,25 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
   }, [book.id]);
 
   // --- progress saving -----------------------------------------------------------
-  const pendingProgress = useRef<number | null>(null);
-  const progressTimer = useRef<number | null>(null);
-
-  const flushProgress = useCallback(() => {
-    if (progressTimer.current) window.clearTimeout(progressTimer.current);
-    progressTimer.current = null;
-    const progress = pendingProgress.current;
-    pendingProgress.current = null;
-    if (progress !== null && progress !== bookRef.current.progress) {
-      updateRef.current({ ...bookRef.current, progress, lastRead: Date.now() });
-    }
+  // useLibrary coalesces disk writes. Publish the newest position immediately
+  // so a bookmark, close or visibility change can never save an older snapshot.
+  const change = useCallback((patch: Partial<StoredBook>) => {
+    const next = {...bookRef.current, ...patch, lastRead:Date.now()};
+    bookRef.current = next;
+    updateRef.current(next);
   }, []);
+  const queueProgress = useCallback((progress:number,textOffset?:number) => {
+    change({progress,textOffset});
+  },[change]);
 
-  const queueProgress = useCallback((progress: number) => {
-    pendingProgress.current = progress;
-    if (progressTimer.current) window.clearTimeout(progressTimer.current);
-    progressTimer.current = window.setTimeout(flushProgress, PROGRESS_DEBOUNCE_MS);
-  }, [flushProgress]);
-
-  // Save the last position when leaving, instead of dropping a pending save.
-  useEffect(() => flushProgress, [flushProgress]);
-
-  const handleTextPageChange = useCallback((p: number, tot: number, chapter: number, reason: PageChangeReason) => {
+  const handleTextPageChange = useCallback((p: number, tot: number, chapter: number, reason: PageChangeReason, offset?:number, verticalProgress?:number) => {
     setPage(p);
     setTotal(tot);
     setChapterIndex(chapter);
     // Re-pagination (font size, resize, images) must not rewrite progress: that would drift the position.
-    if (reason !== 'nav') return;
-    const fraction = tot > 1 ? (p - 1) / (tot - 1) : 0;
-    queueProgress(Math.floor(fraction * bookRef.current.totalTokens));
+    if (reason !== 'nav') {setLayoutVersion(v=>v+1);return;}
+    const fraction = verticalProgress ?? (tot > 1 ? (p - 1) / (tot - 1) : 0);
+    queueProgress(Math.floor(fraction * bookRef.current.totalTokens),offset);
   }, [queueProgress]);
 
   // --- navigation ------------------------------------------------------------------
@@ -154,10 +156,10 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
   const handleDefine = useCallback((word: string) => defineRef.current?.(word), []);
 
   const handleBack = useCallback(() => {
+    pagedRef.current?.sync();
     stopReading();
-    flushProgress();
     onBack();
-  }, [flushProgress, onBack, stopReading]);
+  }, [onBack, stopReading]);
 
   // --- PDF callbacks -----------------------------------------------------------------
   const handlePdfLoaded = useCallback((numPages: number) => {
@@ -181,9 +183,12 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
   const bookmarks = useMemo<Bookmark[]>(() => {
     if (isPdf || total < 1) return storedBookmarks;
     return storedBookmarks
-      .map(b => (b.fraction === undefined ? b : { ...b, page: Math.min(total, Math.max(1, Math.round(b.fraction * Math.max(0, total - 1)) + 1)) }))
+      .map(b => {
+        const exact=b.offset!==undefined ? pagedRef.current?.pageAt(b.offset) : undefined;
+        return {...b,page:exact ?? (b.fraction===undefined ? b.page : Math.min(total,Math.max(1,Math.round(b.fraction*(total-1))+1)))};
+      })
       .sort((a, b) => a.page - b.page);
-  }, [storedBookmarks, total, isPdf]);
+  }, [storedBookmarks, total, isPdf, layoutVersion]);
   const bookmarksRef = useRef(bookmarks);
   bookmarksRef.current = bookmarks;
   const bookmarked = bookmarks.some(b => b.page === page);
@@ -194,53 +199,60 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
     const list = current.bookmarks || [];
     const existing = bookmarksRef.current.filter(b => b.page === p).map(b => b.id);
     if (existing.length > 0) {
-      updateRef.current({ ...current, bookmarks: list.filter(b => !existing.includes(b.id)) });
+      if (existing.length>1) {setSideTab('bookmarks');setShowSidebar(true);return;}
+      change({bookmarks:list.filter(b=>b.id!==existing[0])});
       return;
     }
     const tot = totalRef.current;
-    const label = (!isPdf && pagedRef.current?.snippet()) || `${t.page} ${p}`;
+    const offset = pagedRef.current?.start();
+    const label = (offset!==undefined && text().slice(offset,offset+100).trim().replace(/\s+/g,' ').slice(0,48)) || `${t.page} ${p}`;
     const bookmark: Bookmark = {
       id: crypto.randomUUID(),
-      page: p,
+      page: p, offset,
       ...(isPdf ? {} : { fraction: tot > 1 ? (p - 1) / (tot - 1) : 0 }),
       label,
       createdAt: Date.now()
     };
-    updateRef.current({ ...current, bookmarks: [...list, bookmark] });
-  }, [isPdf, t.page]);
+    change({bookmarks:[...list,bookmark]});
+  }, [isPdf, t.page, change, text]);
 
   const removeBookmark = useCallback((id: string) => {
     const current = bookRef.current;
-    updateRef.current({ ...current, bookmarks: (current.bookmarks || []).filter(b => b.id !== id) });
-  }, []);
+    change({bookmarks:(current.bookmarks || []).filter(b => b.id !== id)});
+  }, [change]);
 
   // --- read aloud --------------------------------------------------------------------
-  const plainTextRef = useRef<{ html: string; text: string } | null>(null);
-
   const startReadAloud = () => {
-    if (!content) return;
-    if (plainTextRef.current?.html !== content.html) {
-      plainTextRef.current = { html: content.html, text: content.isHtml ? stripHtml(content.html) : content.html };
-    }
-    const text = plainTextRef.current.text;
-    const fraction = pagedRef.current?.fraction() ?? 0;
-    let startChar = Math.floor(fraction * text.length);
-    if (startChar > 0) {
-      // Start at the next sentence boundary so speech never begins mid-sentence.
-      const rest = text.slice(startChar, startChar + 2000);
-      const m = rest.search(/[.!?。！？]["'”’)\]]*\s/);
-      if (m >= 0) startChar += m + 1;
-    }
-    const sentences = splitSentences(text.slice(startChar, startChar + READ_ALOUD_WINDOW));
-    if (sentences.length === 0) return;
     const lang = book.language || document.documentElement.lang || navigator.language;
-    readAloud.start(sentences, { rate: prefs.ttsRate, lang });
+    if (!readAloud.hasVoice(lang)) {setVoiceMissing(true);return;}
+    const start=pagedRef.current?.start() ?? 0;
+    const sentences=splitSentences(text().slice(start,start+READ_ALOUD_WINDOW));
+    if (sentences.length) readAloud.start(sentences,{rate:prefs.ttsRate,lang});
+  };
+  const jump = (start:number,end?:number) => {
+    stopReading();
+    pagedRef.current?.jump(start,end);
+    setShowSidebar(false);
+  };
+  const editNote = (note:TextNote) => {
+    setDraft(note);
+    window.getSelection()?.removeAllRanges();
+    setSelection(undefined);
   };
 
   // --- keyboard (bound once; reads the latest state through a ref) -------------------
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented) return;
+    if ((e.ctrlKey || e.metaKey) && e.key==='f' && !isPdf && !document.querySelector('[aria-modal="true"]')) {
+      e.preventDefault(); setSideTab('notes'); setShowSidebar(true); return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if(e.key==='Escape' && showSettings && !document.querySelector('[aria-modal="true"]')) {
+      e.preventDefault();
+      setShowSettings(false);
+      return;
+    }
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
     // A dialog (e.g. the dictionary) is on top of the reader: leave its keys alone.
@@ -278,6 +290,7 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-canvas text-ink transition-colors duration-300" style={theme.style}>
+      {showSettings && <div className="absolute inset-0 z-20" onClick={()=>setShowSettings(false)} aria-hidden="true"/>}
       <TopBar
         t={t}
         title={book.title}
@@ -286,7 +299,8 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
         bookmarked={bookmarked}
         tool={tool}
         settingsOpen={showSettings}
-        onOpenSidebar={() => { setShowSidebar(true); setShowSettings(false); }}
+        onOpenSidebar={() => { setSideTab('toc');setShowSidebar(true); setShowSettings(false); }}
+        onSearch={()=>{setShowSettings(false);setSideTab('notes');setShowSidebar(true);}}
         onBack={handleBack}
         onToggleBookmark={toggleBookmark}
         onToolChange={setTool}
@@ -322,7 +336,9 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
           setShowSidebar(false);
           setShowControls(false);
         }}
-        onSelectBookmark={(p) => { goTo(p); setShowSidebar(false); }}
+        onSelectBookmark={bm=>{if(!isPdf && bm.offset!==undefined) jump(bm.offset);else {goTo(bm.page);setShowSidebar(false);}}}
+        passages={isPdf ? undefined : {t,text,notes:book.notes||[],onJump:jump,onEdit:editNote,
+          onDelete:id=>change({notes:book.notes?.filter(n=>n.id!==id)})}}
         onRemoveBookmark={removeBookmark}
         onClose={() => setShowSidebar(false)}
       />
@@ -356,6 +372,12 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
           fontFamily={prefs.fontFamily}
           marginSize={prefs.marginSize}
           initialFraction={initialFraction}
+          controlsVisible={showControls}
+          typography={prefs}
+          initialOffset={openingOffset ?? book.textOffset}
+          notes={book.notes}
+          spread={prefs.spread}
+          onSelection={setSelection}
           onPageChange={handleTextPageChange}
           onUserNavigate={stopReading}
           onTap={toggleChrome}
@@ -363,6 +385,28 @@ const BookReader: React.FC<BookReaderProps> = ({ book, onBack, onUpdateBook, t, 
         />
       )}
 
+      {selection && !draft && !snippet && !showSidebar && <div className="selection-tools" onPointerDown={e=>e.preventDefault()}>
+        <button className="btn btn-primary btn-sm" onClick={()=>editNote({...selection,id:crypto.randomUUID(),note:''})}>{t.highlightTool} · {t.notes}</button>
+        <button className="btn btn-secondary btn-sm" onClick={()=>{
+          stopReading(); setSnippet(selection.excerpt); window.getSelection()?.removeAllRanges();
+        }}>{t.speedRead}</button>
+        <button className="btn btn-ghost btn-sm" onClick={()=>{stopReading();onPractice(selection.excerpt,selection.start);}}>{t.training}</button>
+      </div>}
+      {snippet && <PassagePlayer text={snippet} lang={book.language||language} t={t} wpm={wpm} onClose={()=>setSnippet('')}/>}
+      {draft && <Dialog title={t.notes} size="md" isOpen closeLabel={t.close} onClose={()=>setDraft(undefined)}>
+        <blockquote className="font-serif border-l-2 border-accent pl-4 max-h-36 overflow-auto break-words">{draft.excerpt}</blockquote>
+        <div className="flex gap-2 flex-wrap" role="group" aria-label={t.highlightColor}>
+          {HIGHLIGHT_COLORS.map(({value},i)=><button key={value} aria-label={t.highlightColor+' '+(i+1)} aria-pressed={(draft.shade??0)===i}
+            className="swatch" style={{background:value}} onClick={()=>setDraft({...draft,shade:i})}/>)}
+        </div>
+        <textarea className="input w-full min-h-24"  data-autofocus placeholder={t.notePrompt} aria-label={t.notes}
+          value={draft.note} onChange={e=>setDraft({...draft,note:e.target.value})}/>
+        <button className="btn btn-primary" onClick={()=>{
+          const notes=[...(book.notes||[]).filter(n=>n.id!==draft.id),draft].sort((a,b)=>a.start-b.start);
+          change({notes});setDraft(undefined);
+        }}>{t.saveChanges}</button>
+      </Dialog>}
+      {voiceMissing && <Dialog isOpen onClose={()=>setVoiceMissing(false)} closeLabel={t.close} title={t.readAloud}>{t.voiceMissing}</Dialog>}
       <BottomBar
         t={t}
         visible={showControls}

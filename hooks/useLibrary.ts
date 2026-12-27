@@ -1,3 +1,5 @@
+import { changeShelves } from '../utils/readerData';
+import type {RestorePlan} from '../utils/readerData';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookMeta, StoredBook } from '../types';
 import {
@@ -21,6 +23,9 @@ const SAVE_DELAY_MS = 400;
  */
 export const useLibrary = () => {
   const [books, setBooks] = useState<BookMeta[]>([]);
+  const [loadFailed,setLoadFailed]=useState(false);
+  const [saveFailed,setSaveFailed]=useState(false);
+  const [attempt,setAttempt]=useState(0);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const booksRef = useRef<BookMeta[]>([]);
@@ -30,14 +35,24 @@ export const useLibrary = () => {
   const pendingRef = useRef(new Map<string, BookMeta>());
   const timerRef = useRef<number | null>(null);
 
-  const flush = useCallback((): Promise<void> => {
+  const flush = useCallback(async (): Promise<boolean> => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     const batch = [...pendingRef.current.values()];
-    pendingRef.current.clear();
-    return saveMetaMany(batch).catch(err => console.error('Failed to save library changes', err));
+    if (!batch.length) return true;
+    try {
+      await saveMetaMany(batch);
+      for (const item of batch) {
+        if (pendingRef.current.get(item.id) === item) pendingRef.current.delete(item.id);
+      }
+      setSaveFailed(false);
+      return true;
+    } catch {
+      setSaveFailed(true);
+      return false;
+    }
   }, []);
 
   const scheduleSave = useCallback((meta: BookMeta) => {
@@ -60,12 +75,18 @@ export const useLibrary = () => {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     loadAllMeta()
-      .then(loaded => { if (!cancelled) setBooks(sortByRecent(loaded)); })
-      .catch(err => console.error('Failed to load library', err))
+      .then(loaded => { if (!cancelled) {setBooks(sortByRecent(loaded));setLoadFailed(false);} })
+      .catch(() => {if(!cancelled) setLoadFailed(true);})
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt]);
+
+  const retry = useCallback(() => {
+    if (loadFailed) setAttempt(n=>n+1);
+    else void flush();
+  },[loadFailed,flush]);
 
   // --- mutations ---------------------------------------------------------------
   /** Update a book's metadata. Accepts a full book too; its content is ignored. */
@@ -84,23 +105,31 @@ export const useLibrary = () => {
   }, [updateBook]);
 
   const removeBook = useCallback(async (id: string) => {
+    if (!await flush()) return false;
+    try { await deleteBook(id); } catch { return false; }
     pendingRef.current.delete(id);
-    await deleteBook(id);
-    setBooks(prev => prev.filter(b => b.id !== id));
-  }, []);
+    booksRef.current=booksRef.current.filter(b=>b.id!==id);
+    setBooks(booksRef.current);
+    return true;
+  }, [flush]);
 
   const toggleFavorite = useCallback((id: string) => {
     const b = booksRef.current.find(x => x.id === id);
     if (b) updateBook({ ...b, isFavorite: !b.isFavorite });
   }, [updateBook]);
 
-  const assignCategory = useCallback((id: string, category: string | undefined) => {
-    patchBook(id, { category });
-  }, [patchBook]);
-
-  const clearCategory = useCallback((category: string) => {
-    booksRef.current.filter(b => b.category === category).forEach(b => updateBook({ ...b, category: undefined }));
-  }, [updateBook]);
+  const organize = useCallback((ids:Set<string>|null, changes:Map<string,boolean>, rename?:[string,string]) => {
+    const next=booksRef.current.map(book=>{
+      if(ids && !ids.has(book.id)) return book;
+      const patch=changeShelves(book,changes,rename);
+      if(book.category===patch.category && JSON.stringify(book.extraCategories)===JSON.stringify(patch.extraCategories)) return book;
+      const updated={...book,...patch};
+      scheduleSave(updated);
+      return updated;
+    });
+    booksRef.current=next;
+    setBooks(next);
+  },[scheduleSave]);
 
   const touch = useCallback((id: string) => patchBook(id, { lastRead: Date.now() }), [patchBook]);
 
@@ -117,7 +146,7 @@ export const useLibrary = () => {
     setImporting(true);
     const results: ImportResult[] = [];
     const keyOf = (title: string, type: string) => `${type}:${title.trim().toLowerCase()}`;
-    const seen = new Set(booksRef.current.map(b => keyOf(b.title, b.fileType)));
+
     try {
       // Loaded on demand so the importers (and their parsers) stay out of the startup bundle.
       const { importFile } = await import('../utils/importers');
@@ -125,11 +154,18 @@ export const useLibrary = () => {
         try {
           const imported = await importFile(file);
           const key = keyOf(imported.title, imported.fileType);
-          if (seen.has(key)) {
+          let duplicate = false;
+          for (const candidate of booksRef.current) {
+            if (keyOf(candidate.title,candidate.fileType) === key && await loadContent(candidate.id) === imported.text) {
+              duplicate = true;
+              break;
+            }
+          }
+          if (duplicate) {
             results.push({ name: imported.title, status: 'duplicate' });
             continue;
           }
-          seen.add(key);
+
           const totalTokens = imported.fileType === 'pdf'
             ? (imported.pageCount || 1)
             : Math.max(1, countWords(imported.text));
@@ -168,10 +204,10 @@ export const useLibrary = () => {
     return results;
   }, []);
 
-  const exportBackup = useCallback(async () => {
-    await flush();
+  const exportBackup = useCallback(async (categories:string[]) => {
+    if (!await flush()) throw Error('storage');
     const all = await loadAllBooks();
-    const payload = { app: 'penko-reader', version: 3, exportedAt: Date.now(), books: all };
+    const payload = { app: 'penko-reader', version: 3, categories, exportedAt: Date.now(), books: all };
     const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -184,32 +220,25 @@ export const useLibrary = () => {
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, [flush]);
 
-  /** Merges a backup into the library. Returns the number of books restored, or throws with 'invalid'. */
-  const restoreBackup = useCallback(async (file: File): Promise<number> => {
-    let data: unknown;
-    try {
-      data = JSON.parse(await file.text());
-    } catch {
-      throw new Error('invalid');
-    }
-    const list: unknown = Array.isArray(data) ? data : (data as { books?: unknown })?.books;
-    if (!Array.isArray(list)) throw new Error('invalid');
-    const valid = list.filter((raw): raw is StoredBook =>
-      Boolean(raw) && typeof raw === 'object' && typeof raw.id === 'string' && typeof raw.title === 'string' && typeof raw.content === 'string');
-    await saveBooksWithContent(valid);
-    const merged = new Map<string, BookMeta>(booksRef.current.map(b => [b.id, b] as const));
+  const restoreBackup = useCallback(async (plan: RestorePlan, replace:boolean) => {
+    if (!await flush()) throw Error('storage');
+    const current = await loadAllMeta();
+    const ids = new Set(current.map(b=>b.id));
+    const valid = plan.books.filter(b=>replace || !ids.has(b.id));
+    await saveBooksWithContent(valid,replace);
+    const merged = new Map<string, BookMeta>(current.map(b => [b.id, b] as const));
     valid.forEach(b => merged.set(b.id, splitBook(b).meta));
     const next = sortByRecent([...merged.values()]);
     booksRef.current = next;
     setBooks(next);
-    return valid.length;
-  }, []);
+    return valid;
+  }, [flush]);
 
   return useMemo(() => ({
-    books, loading, importing,
-    updateBook, patchBook, removeBook, toggleFavorite, assignCategory, clearCategory, touch,
+    books, loading, importing, loadFailed, saveFailed, retry,
+    updateBook, patchBook, removeBook, toggleFavorite, organize, touch,
     loadBook, importFiles, exportBackup, restoreBackup, flush
-  }), [books, loading, importing, updateBook, patchBook, removeBook, toggleFavorite, assignCategory, clearCategory, touch,
+  }), [books, loading, importing, loadFailed, saveFailed, retry, updateBook, patchBook, removeBook, toggleFavorite, organize, touch,
     loadBook, importFiles, exportBackup, restoreBackup, flush]);
 };
 

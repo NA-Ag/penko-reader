@@ -19,6 +19,7 @@ const Spine = () => <div className="absolute inset-y-0 left-0 w-[6%] bg-gradient
 const BookCover: React.FC<BookCoverProps> = ({ book, size = 'md', className = '' }) => {
   // Fall back to the generated cover if the stored image is missing or corrupt.
   const [broken, setBroken] = useState(false);
+  React.useEffect(()=>setBroken(false),[book.coverUrl]);
   const base = `relative aspect-[2/3] w-full overflow-hidden rounded-[4px] shadow-cover bg-sunken ${className}`;
 
   if (book.coverUrl && !broken) {
@@ -40,10 +41,17 @@ const BookCover: React.FC<BookCoverProps> = ({ book, size = 'md', className = ''
 
   const c = getCoverStyle(book.id);
   return (
-    <div className={base} style={{ background: c.bg, color: c.fg }} aria-hidden="true">
+    <div className={base+" cloth-cover"} style={{ backgroundColor: c.bg, color: c.fg }} aria-hidden="true">
       <Spine />
+      <div className="cover-frame" style={{borderColor:c.rule}}>
+        <svg viewBox="0 0 100 52" fill="none" stroke={c.rule} strokeWidth="1.5">
+          <circle cx="50" cy="25" r="16"/>
+          <path d="M5 45L32 19l19 20 15-16 28 22H5ZM28 45l12-16m14 16 15-17"/>
+          <path fill={c.rule} d="M48 16l2-6 2 6 6 2-6 2-2 6-2-6-6-2z"/>
+        </svg>
+      </div>
       <div className={`absolute inset-0 flex flex-col ${PAD[size]}`}>
-        <div className="flex-1 flex flex-col items-center justify-center text-center gap-[6%] px-[6%]">
+        <div className="flex-1 flex flex-col items-center justify-center pt-[24%] text-center gap-[6%] px-[6%]">
           <span className="block w-1/3 h-px opacity-70" style={{ background: c.rule }} />
           <span className={`font-serif font-semibold leading-[1.15] line-clamp-5 break-words ${TITLE_SIZE[size]}`}>{book.title}</span>
           <span className="block w-1/3 h-px opacity-70" style={{ background: c.rule }} />

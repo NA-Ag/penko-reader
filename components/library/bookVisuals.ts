@@ -1,4 +1,4 @@
-import { BookFileType, BookMeta } from '../../types';
+import type { BookFileType, BookMeta } from '../../types';
 
 export interface CoverStyle { bg: string; fg: string; rule: string }
 
@@ -43,7 +43,9 @@ export const progressPercent = (book: Pick<BookMeta, 'progress' | 'totalTokens' 
     ? (book.totalTokens > 1 ? (Math.max(1, book.progress) - 1) / (book.totalTokens - 1) : 0)
     : book.progress / book.totalTokens;
   const rsvp = (book.rsvpProgress || 0) / book.totalTokens;
-  return Math.round(Math.min(1, Math.max(0, paged, rsvp)) * 100);
+  const fraction = Math.max(0, paged, rsvp);
+  if (fraction === 0 || fraction >= 1) return fraction === 0 ? 0 : 100;
+  return Math.min(99, Math.max(1, Math.round(fraction * 100)));
 };
 
 /** Rough minutes left at a comfortable 250 wpm (text books only). */

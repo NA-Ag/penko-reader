@@ -77,7 +77,13 @@ const SettingsPopover: React.FC<SettingsPopoverProps> = ({ t, prefs, setPref, is
         ) : (
           <>
             <section className="p-4 flex flex-col gap-4">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={prefs.continuous} onChange={e=>setPref('continuous',e.target.checked)}/>{t.continuous}
+              </label>
               <Slider label={t.size} value={fontSize} min={12} max={32} step={1} onChange={(v) => setPref('fontSize', v)} display={`${fontSize}px`} />
+              <Slider label={t.measure} value={prefs.measure} min={24} max={48} step={1} onChange={v=>setPref('measure',v)} display={prefs.measure+'em'}/>
+              <Slider label={t.paragraphs} value={prefs.paragraphs} min={0} max={2} step={0.1} onChange={v=>setPref('paragraphs',v)} display={prefs.paragraphs.toFixed(1)+'em'}/>
+              {(['indent','justify'] as const).map(k=><label key={k} className="flex gap-2 text-sm items-center"><input type="checkbox" checked={prefs[k]} onChange={e=>setPref(k,e.target.checked)}/>{t[k]}</label>)}
               <Slider label={t.spacing} value={lineHeight} min={1.0} max={2.5} step={0.1} onChange={(v) => setPref('lineHeight', Number(v.toFixed(1)))} display={lineHeight.toFixed(1)} />
             </section>
 
@@ -98,6 +104,9 @@ const SettingsPopover: React.FC<SettingsPopoverProps> = ({ t, prefs, setPref, is
                 </div>
               </div>
               <div>
+                <label className="hidden lg:flex gap-2 items-center mb-4 text-sm">
+                  <input type="checkbox" disabled={prefs.continuous} checked={!prefs.continuous && prefs.spread} onChange={e=>setPref('spread',e.target.checked)}/> {t.twoPages}
+                </label>
                 <div className="label mb-2">{t.margins}</div>
                 <div className="segmented w-full">
                   {(['narrow', 'medium', 'wide'] as const).map((size) => (

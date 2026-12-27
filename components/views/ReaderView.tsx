@@ -79,7 +79,7 @@ const DemoPreview: React.FC<DemoPreviewProps> = React.memo(({ t, lang, wpm, font
         <button onClick={restart} className="btn btn-secondary btn-icon rounded-full" title={t.restart} aria-label={t.restart}>
           <RestartIcon size={18} />
         </button>
-        <button onClick={toggle} className="btn btn-primary h-12 w-12 px-0 rounded-full" title={isPlaying ? 'Pause' : 'Play'} aria-label={isPlaying ? 'Pause' : 'Play'}>
+        <button onClick={toggle} className="btn btn-primary h-12 w-12 px-0 rounded-full" title={isPlaying ? t.pausePractice : t.play} aria-label={isPlaying ? t.pausePractice : t.play}>
           {isPlaying ? <PauseIcon size={22} /> : <PlayIcon size={22} className="pl-0.5" />}
         </button>
       </div>
@@ -137,7 +137,7 @@ const ReaderView: React.FC<ReaderViewProps> = ({ t, settings, update, player, cu
           e.preventDefault();
           // Drop focus from a clicked button so the keyup doesn't "click" it a second time.
           if (target instanceof HTMLButtonElement) target.blur();
-          if (reading) p.toggle(); else demoToggleRef.current?.();
+          if (reading || live.current.currentBook) p.toggle(); else demoToggleRef.current?.();
           break;
         case 'KeyR':
           if (reading && !e.metaKey && !e.ctrlKey) p.restart();
@@ -202,7 +202,7 @@ const ReaderView: React.FC<ReaderViewProps> = ({ t, settings, update, player, cu
     // The setup screen renders its own transport inside DemoPreview.
     status: ReaderStatus.IDLE,
     progress: 0,
-    onTogglePlay: () => demoToggleRef.current?.(),
+    onTogglePlay: () => currentBook ? player.toggle() : demoToggleRef.current?.(),
     onRestart: () => {},
     hideTransport: true
   }), [t, update, settings.wpm, settings.fontSize, settings.chunkSize, settings.contentLanguage, settings.dyslexicMode,
@@ -243,7 +243,7 @@ const ReaderView: React.FC<ReaderViewProps> = ({ t, settings, update, player, cu
 
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] gap-6 items-start">
           <div className="card p-5 md:p-6 flex flex-col gap-5">
-            {loadingBook ? (
+            {currentBook && !loadingBook ? null : loadingBook ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-3 text-sm text-ink-soft min-h-[320px]" role="status">
                 <SpinnerIcon size={28} className="text-accent" />
                 {t.processing}
@@ -280,7 +280,7 @@ const ReaderView: React.FC<ReaderViewProps> = ({ t, settings, update, player, cu
           </div>
 
           <aside className="card p-5 md:p-6 flex flex-col gap-6 lg:sticky lg:top-6">
-            <DemoPreview
+            {!currentBook && <DemoPreview
               t={t}
               lang={settings.contentLanguage}
               wpm={settings.wpm}
@@ -288,7 +288,7 @@ const ReaderView: React.FC<ReaderViewProps> = ({ t, settings, update, player, cu
               pauseOnPunctuation={settings.pauseOnPunctuation}
               chunkSize={settings.chunkSize}
               toggleRef={demoToggleRef}
-            />
+            />}
             <Controls {...controlsProps} />
           </aside>
         </div>
@@ -309,7 +309,7 @@ const ReaderView: React.FC<ReaderViewProps> = ({ t, settings, update, player, cu
       <div className="flex items-center justify-between gap-3 py-2">
         <div className="flex items-center gap-1">
           <button onClick={player.stop} className="btn btn-ghost btn-icon" title={t.back} aria-label={t.back}><BackIcon size={18} /></button>
-          <button onClick={player.toggle} className="btn btn-ghost btn-icon" title={isPlaying ? 'Pause' : 'Play'} aria-label={isPlaying ? 'Pause' : 'Play'}>
+          <button onClick={player.toggle} className="btn btn-ghost btn-icon" title={isPlaying ? t.pausePractice : t.play} aria-label={isPlaying ? t.pausePractice : t.play}>
             {isPlaying ? <PauseIcon size={18} /> : <PlayIcon size={18} className="pl-0.5" />}
           </button>
           <button onClick={player.restart} className="btn btn-ghost btn-icon" title={t.restart} aria-label={t.restart}><RestartIcon size={18} /></button>

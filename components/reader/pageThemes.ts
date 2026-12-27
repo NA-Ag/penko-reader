@@ -64,6 +64,12 @@ export const READER_THEMES = Object.keys(PAGE_THEMES) as ReaderTheme[];
 const SETTINGS_KEY = 'penko-reader-settings';
 
 export interface ReaderPrefs {
+  measure: number;
+  paragraphs: number;
+  indent: boolean;
+  justify: boolean;
+  continuous: boolean;
+  spread: boolean;
   fontSize: number;
   lineHeight: number;
   readerTheme: ReaderTheme;
@@ -79,6 +85,9 @@ const clamp = (v: unknown, min: number, max: number, fallback: number) =>
 const loadPrefs = (): ReaderPrefs => {
   const prefersDark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
   const defaults: ReaderPrefs = {
+    measure: MAX_MEASURE_EM, paragraphs: 0.9, indent: false, justify: true,
+    continuous: false,
+    spread: false,
     fontSize: 18,
     lineHeight: 1.6,
     readerTheme: prefersDark ? 'dark' : 'light',
@@ -92,6 +101,12 @@ const loadPrefs = (): ReaderPrefs => {
     if (!saved || typeof saved !== 'object') return defaults;
     // Validate every field: a corrupted or older settings blob must never break the reader.
     return {
+      measure: clamp(saved.measure,24,48,MAX_MEASURE_EM),
+      paragraphs: clamp(saved.paragraphs,0,2,0.9),
+      indent: saved.indent === true,
+      justify: saved.justify !== false,
+      continuous: saved.continuous === true,
+      spread: saved.spread === true,
       fontSize: clamp(saved.fontSize, 12, 32, defaults.fontSize),
       lineHeight: clamp(saved.lineHeight, 1, 2.5, defaults.lineHeight),
       readerTheme: saved.readerTheme in PAGE_THEMES ? saved.readerTheme : defaults.readerTheme,
