@@ -167,13 +167,18 @@ export const decodeText = (buffer: ArrayBuffer, { markup = false }: { markup?: b
 
 const REMOVE_SELECTOR = [
   'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'link', 'meta', 'base',
-  'noscript', 'template', 'form', 'input', 'button', 'select', 'textarea', 'audio', 'video', 'source', 'track', 'canvas'
+  'noscript', 'template', 'form', 'input', 'button', 'select', 'textarea', 'audio', 'video', 'source', 'track', 'canvas', 'portal',
+  // SVG parts that can rewrite a link after it was checked, or load something from elsewhere
+  'animate', 'set', 'animateTransform', 'animateMotion', 'use', 'feImage', 'foreignObject'
 ].join(',');
 
 /** Presentation attributes that would fight the reader's page themes (colours, fonts). */
 const PRESENTATION_ATTRS = new Set(['style', 'color', 'bgcolor', 'background', 'face']);
 /** URL-bearing attributes that are never needed in a stored book. */
 const DROP_URL_ATTRS = new Set(['srcset', 'action', 'formaction', 'poster', 'data', 'longdesc', 'cite']);
+
+/** A url(...) in an SVG attribute that points outside the book. */
+const EXTERNAL_REFERENCE = /url\(\s*(?!['"]?\s*#)/i;
 
 /** Strip control characters and whitespace that browsers ignore inside URL schemes. */
 const normalizeUrl = (value: string): string => value.replace(/[\u0000- \u007f-\u009f]/g, '').toLowerCase();
@@ -206,7 +211,7 @@ export const sanitizeTree = (root: ParentNode): void => {
     const isImage = tag === 'img' || tag === 'image';
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
-      if (name.startsWith('on') || PRESENTATION_ATTRS.has(name) || DROP_URL_ATTRS.has(name)) {
+      if (name.startsWith('on') || PRESENTATION_ATTRS.has(name) || DROP_URL_ATTRS.has(name) || EXTERNAL_REFERENCE.test(attr.value)) {
         el.removeAttribute(attr.name);
       } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && !isSafeUrl(attr.value, isImage ? 'image' : 'link')) {
         el.removeAttribute(attr.name);

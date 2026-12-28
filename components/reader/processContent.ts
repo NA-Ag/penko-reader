@@ -5,6 +5,8 @@
  * a book in the same session is instant.
  */
 
+import { sanitizeTree } from '../../utils/importHelpers';
+
 export interface TocEntry { index: number; label: string }
 
 export interface ProcessedContent {
@@ -17,26 +19,14 @@ export interface ProcessedContent {
 const HTML_TAG = /<[a-z][a-z0-9]*(?:\s[^<>]*)?\/?>/i;
 export const looksLikeHtml = (s: string): boolean => HTML_TAG.test(s.slice(0, 20000));
 
-const DROP_ELEMENTS = 'script,style,link,meta,base,iframe,frame,frameset,object,embed,applet,form,input,button,textarea,select,noscript,template,portal';
-const URL_ATTRS = ['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background', 'srcset'];
-const DANGEROUS_URL = /^\s*(javascript|vbscript|data:text\/html|data:image\/svg\+xml)/i;
-const DANGEROUS_STYLE = /position\s*:\s*(fixed|sticky)|expression\s*\(|javascript:|-moz-binding|behavior\s*:/i;
-
+/** Books restored from a backup never went through an importer, so the full cleaner runs here too. */
 const sanitize = (root: ParentNode) => {
-  root.querySelectorAll(DROP_ELEMENTS).forEach(el => el.remove());
-  root.querySelectorAll('*').forEach(el => {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
-        el.removeAttribute(attr.name);
-      } else if (URL_ATTRS.includes(name) && DANGEROUS_URL.test(attr.value)) {
-        el.removeAttribute(attr.name);
-      } else if (name === 'style' && DANGEROUS_STYLE.test(attr.value)) {
-        el.removeAttribute(attr.name);
-      } else if (name === 'id' || name === 'name') {
-        // Prefix ids so book anchors can never collide with (or target) the app's own elements.
-        el.setAttribute(attr.name, `bk-${attr.value}`);
-      }
+  sanitizeTree(root);
+  // Prefix ids so book anchors can never collide with (or target) the app's own elements.
+  root.querySelectorAll('[id], [name]').forEach(el => {
+    for (const name of ['id', 'name']) {
+      const value = el.getAttribute(name);
+      if (value !== null) el.setAttribute(name, `bk-${value}`);
     }
   });
 };
