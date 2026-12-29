@@ -1,0 +1,14 @@
+{
+  "name": "Penko Reader",
+  "url": "https://reader.penkosoftware.org/",
+  "code": "https://github.com/NA-Ag/penko-reader",
+  "title": "Penko Reader: free private e-book reader",
+  "description": "Read EPUB, PDF, MOBI and Word files in your browser for free. Listen to a chapter, practise speed reading and keep your library on your device.",
+  "category": "BooksApplication",
+  "intro": "A free e-book reader that keeps your library on your own device.",
+  "points": [
+    "EPUB, PDF, MOBI, Word and Markdown",
+    "Read aloud, a dictionary and a PDF highlighter",
+    "Speed reading practice"
+  ]
+}
